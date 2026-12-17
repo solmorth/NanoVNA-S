@@ -868,25 +868,43 @@ static UI_FUNCTION_ADV_CALLBACK(menu_save_acb) {
   }
 }
 
+// "S11 LOGMAG": what trace t measures
+static void trace_describe(char *buf, int len, int t) {
+  plot_printf(buf, len, "S%d1 %s", trace[t].channel + 1, get_trace_typename(trace[t].type, 0));
+}
+
 static UI_FUNCTION_ADV_CALLBACK(menu_trace_acb) {
-  if (b) {                               // checkbox = trace is shown; the active one is named
+  if (b) {                               // checkbox = trace is shown, second line = what it measures
+    char d[16];
+    trace_describe(d, sizeof d, data);
     if (trace[data].enabled) b->bg = LCD_TRACE_1_COLOR + data;
     b->icon = trace[data].enabled ? BUTTON_ICON_CHECK : BUTTON_ICON_NOCHECK;
-    b->p1.u = data;
-    if (current_trace == data) plot_printf(b->label, sizeof(b->label), "TRACE %d\n " R_LINK_COLOR "ACTIVE", data);
+    plot_printf(b->label, sizeof(b->label), "TRACE %d%s\n " R_LINK_COLOR "%s", data, current_trace == data ? " ACTIVE" : "", d);
     return;
   }
   set_trace_enable(data, !trace[data].enabled);   // show / hide (a shown trace becomes active)
 }
 
-// Next shown trace becomes the active one
+extern const menuitem_t menu_trace_edit[];
+// Make the trace active (and shown), then pick what it measures
+static UI_FUNCTION_CALLBACK(menu_trace_edit_cb) {
+  if (!trace[data].enabled) set_trace_enable(data, true);
+  else set_active_trace(data);
+  menu_push_submenu(menu_trace_edit);
+}
+
+// Top of the edit menu: names the active trace; tap for the next shown trace
 static UI_FUNCTION_ADV_CALLBACK(menu_trace_active_acb) {
+  (void)data;
+  if (current_trace == TRACE_INVALID) return;
   if (b) {
-    b->p1.u = current_trace == TRACE_INVALID ? 0 : current_trace;
+    char d[16];
+    trace_describe(d, sizeof d, current_trace);
+    plot_printf(b->label, sizeof(b->label), "TRACE %d\n " R_LINK_COLOR "%s", current_trace, d);
     return;
   }
   for (int i = 1; i <= TRACES_MAX; i++) {
-    int t = ((current_trace == TRACE_INVALID ? 0 : current_trace) + i) % TRACES_MAX;
+    int t = (current_trace + i) % TRACES_MAX;
     if (trace[t].enabled) { set_active_trace(t); break; }
   }
 }
@@ -2090,21 +2108,17 @@ const menuitem_t menu_cal[] = {
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
+// Two columns, row by row: trace n | CHANGE n  (keep the left column as long as the right one)
 const menuitem_t menu_trace[] = {
   { MT_ADV_CALLBACK, 0, "TRACE %d", menu_trace_acb },
   { MT_ADV_CALLBACK, 1, "TRACE %d", menu_trace_acb },
   { MT_ADV_CALLBACK, 2, "TRACE %d", menu_trace_acb },
   { MT_ADV_CALLBACK, 3, "TRACE %d", menu_trace_acb },
-  { MT_ADV_CALLBACK, 0, "ACTIVE\n " R_LINK_COLOR "TRACE %d", menu_trace_active_acb },
-#if STORED_TRACES == 1
   { MT_ADV_CALLBACK, 0, "%s TRACE", menu_stored_trace_acb},
-#elif STORED_TRACES > 1
-  { MT_ADV_CALLBACK, 0, "%s TRACE A", menu_stored_trace_acb},
-  { MT_ADV_CALLBACK, 1, "%s TRACE B", menu_stored_trace_acb},
-#if STORED_TRACES > 2
-  { MT_ADV_CALLBACK, 2, "%s TRACE C", menu_stored_trace_acb},
-#endif
-#endif
+  { MT_CALLBACK, 0, "CHANGE " S_RARROW, menu_trace_edit_cb },
+  { MT_CALLBACK, 1, "CHANGE " S_RARROW, menu_trace_edit_cb },
+  { MT_CALLBACK, 2, "CHANGE " S_RARROW, menu_trace_edit_cb },
+  { MT_CALLBACK, 3, "CHANGE " S_RARROW, menu_trace_edit_cb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
@@ -2166,6 +2180,15 @@ const menuitem_t menu_formatS11[] = {
   { MT_ADV_CALLBACK, F_S11|TRC_X,      "REACTANCE",    menu_format_acb },
   { MT_ADV_CALLBACK, F_S11|TRC_Z,      "|Z|",          menu_format_acb },
   { MT_SUBMENU,          0, S_RARROW " MORE",     menu_format2 },
+  { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
+};
+
+extern const menuitem_t menu_scale[];
+const menuitem_t menu_trace_edit[] = {
+  { MT_ADV_CALLBACK, 0, "TRACE", menu_trace_active_acb },
+  { MT_SUBMENU,      0, "FORMAT\n S11 (REFL)", menu_formatS11 },
+  { MT_SUBMENU,      0, "FORMAT\n S21 (THRU)", menu_formatS21 },
+  { MT_SUBMENU,      0, "SCALE",               menu_scale },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
@@ -3795,7 +3818,7 @@ static void home_keys(void) {
 
 void ui_home_update(bool sweep_done) {
   if (ui_mode != UI_HOME || (!sweep_done && !home_dirty)) return;
-  char buf[24];
+  char buf[32];
   const pixel_t dim = RGB565(150,150,160), white = RGB565(255,255,255);
   if (home_dirty) {
     home_clear(0, 0, LCD_WIDTH, LCD_HEIGHT);
