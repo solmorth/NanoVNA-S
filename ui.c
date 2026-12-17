@@ -66,7 +66,6 @@ static int16_t last_touch_y;
 uint8_t operation_requested = OP_NONE;
 
 //==============================================
-static uint16_t menu_button_height = MENU_BUTTON_HEIGHT(MENU_BUTTON_MIN);
 
 enum {
   UI_NORMAL, UI_MENU, UI_KEYPAD,
@@ -2615,9 +2614,6 @@ static void ensure_selection(void) {
     selection = -1;
   else if (selection >= i)
     selection = i-1;
-  if      (i < MENU_BUTTON_MIN) i = MENU_BUTTON_MIN;
-  else if (i >=MENU_BUTTON_MAX) i = MENU_BUTTON_MAX;
-  menu_button_height = MENU_BUTTON_HEIGHT(i);
 }
 
 static void menu_move_back(bool leave_ui) {
@@ -2675,62 +2671,65 @@ static void menu_invoke(int item) {
 //=====================================================================================================
 //                                      UI Menu processing
 //=====================================================================================================
+// Full screen tile menu: one column up to 8 items, two columns above. Cell i, column by column.
+#define MENU_TILE_GAP   3
+#define MENU_TILE_MAXH  44
+static void menu_cell(int i, int n, int *x, int *y, int *w, int *h) {
+  int cols = n > 8 ? 2 : 1;
+  int rows = (n + cols - 1) / cols;
+  int ch = LCD_HEIGHT / rows;
+  if (ch > MENU_TILE_MAXH) ch = MENU_TILE_MAXH;
+  int cw = LCD_WIDTH / cols;
+  *x = (i / rows) * cw + MENU_TILE_GAP;
+  *y = (i % rows) * ch + MENU_TILE_GAP;
+  *w = cw - 2 * MENU_TILE_GAP;
+  *h = ch - 2 * MENU_TILE_GAP;
+}
+
 static void menu_draw_buttons(const menuitem_t *m, uint32_t mask) {
-  int i;
-  int y = MENU_BUTTON_Y_OFFSET;
-  for (i = 0; i < MENU_BUTTON_MAX && m; i++, m = menu_next_item(m), y+=menu_button_height) {
+  int i, n = current_menu_get_count();
+  if (mask == (uint32_t)-1) {            // full redraw: tiles of the old layout may be anywhere
+    lcd_set_background(LCD_BG_COLOR);
+    lcd_fill(0, 0, LCD_WIDTH, LCD_HEIGHT);
+  }
+  for (i = 0; i < MENU_BUTTON_MAX && m; i++, m = menu_next_item(m)) {
     if ((mask&(1<<i)) == 0) continue;
+    int x, y, w, h;
+    menu_cell(i, n, &x, &y, &w, &h);
     button_t button;
     button.fg = LCD_MENU_TEXT_COLOR;
     button.icon = BUTTON_ICON_NONE;
-    // focus only in MENU mode but not in KEYPAD mode
-    if (ui_mode == UI_MENU && i == selection) {
-      button.bg = LCD_MENU_ACTIVE_COLOR;
-      button.border = MENU_BUTTON_BORDER|BUTTON_BORDER_FALLING;
-    } else {
-      button.bg = LCD_MENU_COLOR;
-      button.border = MENU_BUTTON_BORDER|BUTTON_BORDER_RISE;
-    }
-    // Custom button, apply custom settings/label from callback
+    button.border = 0;                   // flat tile, no bevel
+    button.bg = (ui_mode == UI_MENU && i == selection) ? LCD_MENU_ACTIVE_COLOR : LCD_MENU_COLOR;
     const char *text;
-    uint16_t text_offs;
     if (m->type == MT_ADV_CALLBACK) {
       button.label[0] = 0;
       if (m->reference) ((menuaction_acb_t)m->reference)(m->data, &button);
-      // Apply custom text, from button label and
       if (button.label[0] == 0)
         plot_printf(button.label, sizeof(button.label), m->label, button.p1.u);
       text = button.label;
     }
     else
       text = m->label;
-    // Draw button
-    ui_draw_button(LCD_WIDTH-MENU_BUTTON_WIDTH, y, MENU_BUTTON_WIDTH, menu_button_height, &button);
-    // Draw icon if need (and add extra shift for text)
+    ui_draw_button(x, y, w, h, &button);
+    uint16_t text_offs = x + MENU_TEXT_OFFSET + 4;
     if (button.icon >= 0) {
-      lcd_blitBitmap(LCD_WIDTH-MENU_BUTTON_WIDTH+MENU_BUTTON_BORDER + MENU_ICON_OFFSET, y+(menu_button_height-ICON_HEIGHT)/2, ICON_WIDTH, ICON_HEIGHT, ICON_GET_DATA(button.icon));
-      text_offs = LCD_WIDTH-MENU_BUTTON_WIDTH+MENU_BUTTON_BORDER + MENU_ICON_OFFSET + ICON_SIZE;
-    } else
-      text_offs = LCD_WIDTH-MENU_BUTTON_WIDTH+MENU_BUTTON_BORDER + MENU_TEXT_OFFSET;
-    // Draw button text
+      lcd_blitBitmap(x + MENU_ICON_OFFSET, y + (h-ICON_HEIGHT)/2, ICON_WIDTH, ICON_HEIGHT, ICON_GET_DATA(button.icon));
+      text_offs = x + MENU_ICON_OFFSET + ICON_SIZE;
+    }
     int lines = get_lines_count(text);
 #if _USE_FONT_ != _USE_SMALL_FONT_
-    if (menu_button_height < lines * FONT_GET_HEIGHT + 2) {
+    if (h < lines * FONT_GET_HEIGHT + 2) {
       lcd_set_font(FONT_SMALL);
-      lcd_drawstring(text_offs, y+(menu_button_height - lines * sFONT_STR_HEIGHT - 1)/2, text);
+      lcd_drawstring(text_offs, y+(h - lines * sFONT_STR_HEIGHT - 1)/2, text);
     }
     else {
       lcd_set_font(FONT_NORMAL);
-      lcd_printf(text_offs, y+(menu_button_height - lines * FONT_STR_HEIGHT + (FONT_STR_HEIGHT - FONT_GET_HEIGHT))/2, text);
+      lcd_printf(text_offs, y+(h - lines * FONT_STR_HEIGHT + (FONT_STR_HEIGHT - FONT_GET_HEIGHT))/2, text);
     }
 #else
-    lcd_printf(text_offs, y+(menu_button_height - lines * FONT_STR_HEIGHT + (FONT_STR_HEIGHT - FONT_GET_HEIGHT))/2, text);
+    lcd_printf(text_offs, y+(h - lines * FONT_STR_HEIGHT + (FONT_STR_HEIGHT - FONT_GET_HEIGHT))/2, text);
 #endif
-  }
-  // Erase empty buttons
-  if (AREA_HEIGHT_NORMAL + OFFSETY > y) {
-    lcd_set_background(LCD_BG_COLOR);
-    lcd_fill(LCD_WIDTH-MENU_BUTTON_WIDTH, y, MENU_BUTTON_WIDTH, AREA_HEIGHT_NORMAL + OFFSETY - y);
   }
   lcd_set_font(FONT_NORMAL);
 }
@@ -2752,8 +2751,7 @@ static void ui_mode_menu(void) {
     return;
 
   ui_mode = UI_MENU;
-  // narrowen plotting area
-  set_area_size(AREA_WIDTH_NORMAL - MENU_BUTTON_WIDTH, AREA_HEIGHT_NORMAL);
+  set_area_size(0, 0);                   // menu owns the whole screen
   ensure_selection();
   menu_draw(-1);
 }
@@ -2783,10 +2781,12 @@ static void ui_menu_lever(uint16_t status) {
 }
 
 static void ui_menu_touch(int touch_x, int touch_y) {
-  if (LCD_WIDTH-MENU_BUTTON_WIDTH < touch_x) {
-    int i = (touch_y - MENU_BUTTON_Y_OFFSET) / menu_button_height;
-    if ((uint32_t)i < (uint32_t)current_menu_get_count()) {
-      uint32_t mask = (1<<i)|(1<<selection);
+  int n = current_menu_get_count();
+  for (int i = 0; i < n; i++) {
+    int x, y, w, h;
+    menu_cell(i, n, &x, &y, &w, &h);
+    if (touch_x >= x && touch_x < x + w && touch_y >= y && touch_y < y + h) {
+      uint32_t mask = (1<<i)|(selection >= 0 ? 1<<selection : 0);
       selection = i;
       menu_draw(mask);
       touch_wait_release();
@@ -2796,7 +2796,7 @@ static void ui_menu_touch(int touch_x, int touch_y) {
     }
   }
   touch_wait_release();
-  ui_mode_normal();
+  ui_mode_normal();                      // tap outside the tiles closes the menu
 }
 //====================================== end menu processing ==========================================
 
@@ -3486,13 +3486,11 @@ static void ui_mode_normal(void) {
     return;
 
   set_area_size(AREA_WIDTH_NORMAL, AREA_HEIGHT_NORMAL);
-  if (ui_mode == UI_MENU)
-    request_to_draw_cells_behind_menu();
 #ifdef __SD_FILE_BROWSER__
-  if (ui_mode == UI_KEYPAD || ui_mode == UI_BROWSER)
+  if (ui_mode == UI_MENU || ui_mode == UI_KEYPAD || ui_mode == UI_BROWSER)
     request_to_redraw(REDRAW_ALL);
 #else
-  if (ui_mode == UI_KEYPAD)
+  if (ui_mode == UI_MENU || ui_mode == UI_KEYPAD)
     request_to_redraw(REDRAW_ALL);
 #endif
   ui_mode = UI_NORMAL;
