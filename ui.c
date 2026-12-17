@@ -2595,7 +2595,6 @@ const menuitem_t menu_config[] = {
 };
 
 const menuitem_t menu_top[] = {
-  { MT_CALLBACK, 0, "HOME",      menu_home_cb },
   { MT_SUBMENU, 0, "DISPLAY",   menu_display },
   { MT_SUBMENU, 0, "MARKER",    menu_marker },
   { MT_SUBMENU, 0, "STIMULUS",  menu_stimulus },
@@ -2609,6 +2608,7 @@ const menuitem_t menu_top[] = {
 #endif
   { MT_SUBMENU, 0, "CONFIG",    menu_config },
   { MT_ADV_CALLBACK, 0, "%s\nSWEEP", menu_pause_acb },
+  { MT_CALLBACK, 0, "HOME",      menu_home_cb },
   { MT_NEXT, 0, NULL, NULL } // sentinel
 };
 
