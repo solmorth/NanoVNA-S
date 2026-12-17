@@ -869,21 +869,26 @@ static UI_FUNCTION_ADV_CALLBACK(menu_save_acb) {
 }
 
 static UI_FUNCTION_ADV_CALLBACK(menu_trace_acb) {
-  if (b) {
-    if (trace[data].enabled) {
-      b->bg = LCD_TRACE_1_COLOR + data;
-      if (data == selection) b->bg = LCD_MENU_ACTIVE_COLOR;
-      if (current_trace == data)
-        b->icon = BUTTON_ICON_CHECK;
-    }
+  if (b) {                               // checkbox = trace is shown; the active one is named
+    if (trace[data].enabled) b->bg = LCD_TRACE_1_COLOR + data;
+    b->icon = trace[data].enabled ? BUTTON_ICON_CHECK : BUTTON_ICON_NOCHECK;
     b->p1.u = data;
+    if (current_trace == data) plot_printf(b->label, sizeof(b->label), "TRACE %d\n " R_LINK_COLOR "ACTIVE", data);
     return;
   }
+  set_trace_enable(data, !trace[data].enabled);   // show / hide (a shown trace becomes active)
+}
 
-  if (trace[data].enabled && data != current_trace) // for enabled trace and not current trace
-    set_active_trace(data);                         // make active
-  else                                              //
-    set_trace_enable(data, !trace[data].enabled);   // toggle trace enable
+// Next shown trace becomes the active one
+static UI_FUNCTION_ADV_CALLBACK(menu_trace_active_acb) {
+  if (b) {
+    b->p1.u = current_trace == TRACE_INVALID ? 0 : current_trace;
+    return;
+  }
+  for (int i = 1; i <= TRACES_MAX; i++) {
+    int t = ((current_trace == TRACE_INVALID ? 0 : current_trace) + i) % TRACES_MAX;
+    if (trace[t].enabled) { set_active_trace(t); break; }
+  }
 }
 
 extern const menuitem_t menu_trace[];
@@ -2090,6 +2095,7 @@ const menuitem_t menu_trace[] = {
   { MT_ADV_CALLBACK, 1, "TRACE %d", menu_trace_acb },
   { MT_ADV_CALLBACK, 2, "TRACE %d", menu_trace_acb },
   { MT_ADV_CALLBACK, 3, "TRACE %d", menu_trace_acb },
+  { MT_ADV_CALLBACK, 0, "ACTIVE\n " R_LINK_COLOR "TRACE %d", menu_trace_active_acb },
 #if STORED_TRACES == 1
   { MT_ADV_CALLBACK, 0, "%s TRACE", menu_stored_trace_acb},
 #elif STORED_TRACES > 1
@@ -2722,10 +2728,18 @@ static void menu_draw_buttons(const menuitem_t *m, uint32_t mask) {
     }
     else
       text = m->label;
-    if (button.bg != LCD_MENU_COLOR && button.bg != LCD_MENU_ACTIVE_COLOR)
-      button.fg = LCD_BG_COLOR;          // callback gave the tile its own colour (trace): dark text
+    int stripe = -1;                     // callback gave the tile its own colour (trace): show it as a stripe
+    if (button.bg != LCD_MENU_COLOR && button.bg != LCD_MENU_ACTIVE_COLOR) {
+      stripe = button.bg;
+      button.bg = LCD_MENU_COLOR;
+    }
     ui_draw_button(x, y, w, h, &button);
-    uint16_t text_offs = x + MENU_TEXT_OFFSET + 4;
+    if (stripe >= 0) {
+      lcd_set_background(stripe);
+      lcd_fill(x, y, 6, h);
+      lcd_set_colors(button.fg, button.bg);
+    }
+    uint16_t text_offs = x + MENU_TEXT_OFFSET + 4 + (stripe >= 0 ? 6 : 0);
     if (button.icon >= 0) {
       lcd_blitBitmap(x + MENU_ICON_OFFSET, y + (h-ICON_HEIGHT)/2, ICON_WIDTH, ICON_HEIGHT, ICON_GET_DATA(button.icon));
       text_offs = x + MENU_ICON_OFFSET + ICON_SIZE;
