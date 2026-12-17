@@ -2711,6 +2711,8 @@ static void menu_draw_buttons(const menuitem_t *m, uint32_t mask) {
     }
     else
       text = m->label;
+    if (button.bg != LCD_MENU_COLOR && button.bg != LCD_MENU_ACTIVE_COLOR)
+      button.fg = LCD_BG_COLOR;          // callback gave the tile its own colour (trace): dark text
     ui_draw_button(x, y, w, h, &button);
     uint16_t text_offs = x + MENU_TEXT_OFFSET + 4;
     if (button.icon >= 0) {
