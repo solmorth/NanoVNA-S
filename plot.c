@@ -543,6 +543,10 @@ static float mod_z(int i, const float *v) {
   return z0 * vna_sqrtf(get_l(1.0f + v[0], v[1]) / get_l(1.0f - v[0], v[1])); // always >= 0
 }
 
+// Home screen: S11 SWR / R / X of sweep point i (measured[0] holds calibrated data)
+float home_swr(int i) { return swr(i, measured[0][i]); }
+void home_rx(int i, float *r, float *x) { *r = resistance(i, measured[0][i]); *x = reactance(i, measured[0][i]); }
+
 static float phase_z(int i, const float *v) {
   (void) i;
   const float r = 1.0f - get_l(v[0], v[1]);

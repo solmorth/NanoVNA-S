@@ -1072,6 +1072,10 @@ void request_to_draw_marker(uint16_t idx);
 void redraw_marker(int8_t marker);
 void draw_all(void);
 void set_area_size(uint16_t w, uint16_t h);
+float home_swr(int i);
+void home_rx(int i, float *r, float *x);
+void ui_home_update(bool sweep_done);
+void ui_home_open(void);
 void plot_set_measure_mode(uint8_t mode);
 uint16_t plot_get_measure_channels(void);
 

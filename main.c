@@ -237,6 +237,7 @@ static THD_FUNCTION(Thread1, arg)
   ui_init();
   //Initialize graph plotting
   plot_init();
+  ui_home_open();
   while (1) {
     bool completed = false;
     uint16_t mask = get_sweep_mask();
@@ -275,6 +276,7 @@ static THD_FUNCTION(Thread1, arg)
     // plot trace and other indications as raster
     draw_all();
 #endif
+    ui_home_update(completed);
   }
 }
 

@@ -68,7 +68,7 @@ uint8_t operation_requested = OP_NONE;
 //==============================================
 
 enum {
-  UI_NORMAL, UI_MENU, UI_KEYPAD,
+  UI_NORMAL, UI_MENU, UI_KEYPAD, UI_HOME,
 #ifdef __SD_FILE_BROWSER__
   UI_BROWSER,
 #endif
@@ -235,6 +235,7 @@ typedef struct {
 } __attribute__((packed)) menuitem_t;
 
 static void ui_mode_normal(void);
+static void ui_mode_home(void);
 static void ui_mode_menu(void);
 static void ui_mode_keypad(int _keypad_mode);
 
@@ -1967,6 +1968,11 @@ static UI_FUNCTION_CALLBACK(menu_back_cb) {
   menu_move_back(false);
 }
 
+static UI_FUNCTION_CALLBACK(menu_home_cb) {
+  (void)data;
+  ui_mode_home();
+}
+
 // Back button submenu list
 static const menuitem_t menu_back[] = {
   { MT_CALLBACK,   0, S_LARROW " BACK", menu_back_cb },
@@ -2560,6 +2566,7 @@ const menuitem_t menu_config[] = {
 };
 
 const menuitem_t menu_top[] = {
+  { MT_CALLBACK, 0, "HOME",      menu_home_cb },
   { MT_SUBMENU, 0, "DISPLAY",   menu_display },
   { MT_SUBMENU, 0, "MARKER",    menu_marker },
   { MT_SUBMENU, 0, "STIMULUS",  menu_stimulus },
@@ -2581,6 +2588,8 @@ const menuitem_t *menu_stack[MENU_STACK_DEPTH_MAX] = {
   menu_top, NULL, NULL, NULL, NULL
 };
 
+static bool home_base = true;            // home is the screen that menus fall back to
+static bool home_dirty;
 static const menuitem_t *menu_next_item(const menuitem_t *m) {
   if (m == NULL) return NULL;
   m++; // Next item
@@ -2617,8 +2626,10 @@ static void ensure_selection(void) {
 }
 
 static void menu_move_back(bool leave_ui) {
-  if (menu_current_level == 0)
+  if (menu_current_level == 0) {         // BACK on the first level closes the menu
+    ui_mode_normal();
     return;
+  }
   menu_current_level--;
   ensure_selection();
   if (leave_ui)
@@ -3486,13 +3497,17 @@ static void ui_keypad_lever(uint16_t status) {
 static void ui_mode_normal(void) {
   if (ui_mode == UI_NORMAL)
     return;
+  if (home_base) {                       // menus and keypads fall back to the home screen
+    ui_mode_home();
+    return;
+  }
 
   set_area_size(AREA_WIDTH_NORMAL, AREA_HEIGHT_NORMAL);
 #ifdef __SD_FILE_BROWSER__
-  if (ui_mode == UI_MENU || ui_mode == UI_KEYPAD || ui_mode == UI_BROWSER)
+  if (ui_mode == UI_HOME || ui_mode == UI_MENU || ui_mode == UI_KEYPAD || ui_mode == UI_BROWSER)
     request_to_redraw(REDRAW_ALL);
 #else
-  if (ui_mode == UI_MENU || ui_mode == UI_KEYPAD)
+  if (ui_mode == UI_HOME || ui_mode == UI_MENU || ui_mode == UI_KEYPAD)
     request_to_redraw(REDRAW_ALL);
 #endif
   ui_mode = UI_NORMAL;
@@ -3701,6 +3716,168 @@ static void ui_normal_touch(int touch_x, int touch_y) {
 }
 //================================== end normal plot input ============================================
 
+
+//=====================================================================================================
+//                                      Home screen
+//=====================================================================================================
+// Amateur bands: idx, name, start, stop (Hz)
+#define BAND_LIST(X) \
+  X( 0, "160m",   1800000,   2000000) X( 1, "80m",    3500000,   3800000) X( 2, "60m",    5250000,   5450000) \
+  X( 3, "40m",    7000000,   7200000) X( 4, "30m",   10100000,  10150000) X( 5, "20m",   14000000,  14350000) \
+  X( 6, "17m",   18068000,  18168000) X( 7, "15m",   21000000,  21450000) X( 8, "12m",   24890000,  24990000) \
+  X( 9, "CB",    26900000,  27500000) X(10, "10m",   28000000,  29700000) X(11, "6m",    50000000,  52000000) \
+  X(12, "2m",   144000000, 146000000) X(13, "70cm", 430000000, 440000000)
+#define BAND_ROW(i, n, a, b) {n, a, b},
+static const struct { const char *name; uint32_t start, stop; } bands[] = { BAND_LIST(BAND_ROW) };
+#define BANDS_COUNT ((int)(sizeof(bands)/sizeof(bands[0])))
+
+static void home_band_set(int b) {
+  set_sweep_frequency(ST_START, bands[b].start);
+  set_sweep_frequency(ST_STOP,  bands[b].stop);
+}
+static UI_FUNCTION_CALLBACK(home_band_cb) {
+  home_band_set(data);
+  ui_mode_normal();
+}
+#define BAND_ITEM(i, n, a, b) { MT_CALLBACK, i, n, home_band_cb },
+static const menuitem_t menu_bands[] = {
+  BAND_LIST(BAND_ITEM)
+  { MT_NEXT, 0, NULL, menu_back }
+};
+
+static int home_band_find(void) {
+  for (int i = 0; i < BANDS_COUNT; i++)
+    if (bands[i].start == get_sweep_frequency(ST_START) && bands[i].stop == get_sweep_frequency(ST_STOP)) return i;
+  return -1;
+}
+
+#define HOME_KEYS_Y   (LCD_HEIGHT - 38)
+#define HOME_GX       24                 // SWR graph: left margin holds the scale labels
+#define HOME_GY       110
+#define HOME_GH       88
+#define HOME_BAR_H(s) (2 + (int)(((s) - 1.0f) * (HOME_GH - 4) / 3.0f))   // SWR 1..4
+
+static pixel_t swr_color(float s) {
+  return s < 1.5f ? RGB565( 40,220, 90) : s < 2.5f ? RGB565(255,200,  0) : s < 4.0f ? RGB565(255,140,  0) : RGB565(255, 60, 60);
+}
+static void home_text(int x, int y, int size, pixel_t fg, const char *s) {
+  foreground_color = fg;
+  lcd_drawstring_size(s, x, y, size);
+}
+static void home_clear(int x, int y, int w, int h) {
+  lcd_set_background(LCD_BG_COLOR);
+  lcd_fill(x, y, w, h);
+}
+
+static void home_keys(void) {
+  static const char *const k[] = {"GRAPH", "BAND", "CAL", "MENU"};
+  lcd_set_colors(LCD_MENU_TEXT_COLOR, LCD_MENU_COLOR);
+  for (int i = 0; i < 4; i++) {
+    int x = i * (LCD_WIDTH / 4) + 3;
+    lcd_fill(x, HOME_KEYS_Y + 3, LCD_WIDTH / 4 - 6, 32);
+    lcd_printf(x + (LCD_WIDTH / 4 - 6 - FONT_STR_WIDTH(strlen(k[i]))) / 2, HOME_KEYS_Y + 3 + (32 - FONT_STR_HEIGHT) / 2, k[i]);
+  }
+}
+
+void ui_home_update(bool sweep_done) {
+  if (ui_mode != UI_HOME || (!sweep_done && !home_dirty)) return;
+  char buf[24];
+  const pixel_t dim = RGB565(150,150,160), white = RGB565(255,255,255);
+  if (home_dirty) {
+    home_clear(0, 0, LCD_WIDTH, LCD_HEIGHT);
+    home_keys();
+    home_text(0, HOME_GY + HOME_GH - 2 - 11 - 1, 1, dim, "1");   // scale labels, drawn once
+    static const char *const lbl[] = {"1.5", "2", "3"};
+    static const float lv[] = {1.5f, 2.0f, 3.0f};
+    for (int i = 0; i < 3; i++)
+      home_text(0, HOME_GY + HOME_GH - HOME_BAR_H(lv[i]) - 5, 1, dim, lbl[i]);
+    // header: band name and range
+    int b = home_band_find();
+    plot_printf(buf, sizeof buf, "%s  %.3f-%.3f MHz", b >= 0 ? bands[b].name : "CUSTOM", (float)get_sweep_frequency(ST_START) / 1e6f, (float)get_sweep_frequency(ST_STOP) / 1e6f);
+    home_text(6, 5, 1, white, buf);
+    home_text(6, 24, 1, dim, "BEST SWR");
+    home_dirty = false;
+  }
+  const bool cal = cal_status & CALSTAT_APPLY;
+  home_clear(LCD_WIDTH - 60, 0, 60, 20);
+  home_text(LCD_WIDTH - 52, 5, 1, cal ? RGB565(40,220,90) : RGB565(255,140,0), cal ? "CAL OK" : "NO CAL");
+  // best (lowest) SWR point
+  int n = sweep_points, best = 0;
+  float bs = INFINITY;
+  for (int i = 0; i < n; i++) {
+    float s = home_swr(i);
+    if (s < bs) { bs = s; best = i; }
+  }
+  float r, x;
+  home_rx(best, &r, &x);
+  home_clear(8, 36, 156, 44);
+  if (bs >= 10.0f) strcpy(buf, "10+"); else plot_printf(buf, sizeof buf, "%.2f", bs);
+  home_text(8, 36, 4, swr_color(bs), buf);
+  home_clear(172, 28, 148, 52);
+  plot_printf(buf, sizeof buf, "R %.1f", r);   home_text(172, 28, 2, white, buf);
+  plot_printf(buf, sizeof buf, "X %+.1f", x);  home_text(172, 54, 2, white, buf);
+  home_clear(8, 84, LCD_WIDTH - 16, 22);
+  plot_printf(buf, sizeof buf, "at %.3f MHz", (float)getFrequency(best) / 1e6f);
+  home_text(8, 86, 2, dim, buf);
+  // SWR bars across the sweep, lowest bar = best match
+  const int gw = LCD_WIDTH - HOME_GX;
+  for (int i = 0; i < n; i++) {
+    int x0 = HOME_GX + i * gw / n, w = HOME_GX + (i + 1) * gw / n - x0;
+    if (!w) continue;
+    float s = home_swr(i);
+    if (!(s < 4.0f)) s = 4.0f;
+    if (s < 1.0f) s = 1.0f;
+    int h = HOME_BAR_H(s);
+    home_clear(x0, HOME_GY, w, HOME_GH - h);
+    background_color = i == best ? white : swr_color(s);
+    lcd_fill(x0, HOME_GY + HOME_GH - h, w, h);
+  }
+  background_color = GET_PALETTE_COLOR(LCD_GRID_COLOR);
+  static const float lv[] = {1.5f, 2.0f, 3.0f};
+  for (int i = 0; i < 3; i++)
+    lcd_fill(HOME_GX, HOME_GY + HOME_GH - HOME_BAR_H(lv[i]), gw, 1);
+}
+
+static void ui_mode_home(void) {
+  home_base = true;
+  ui_mode = UI_HOME;
+  set_area_size(0, 0);
+  home_dirty = true;
+}
+void ui_home_open(void) { ui_mode_home(); }
+
+static void home_menu(const menuitem_t *m) {
+  menu_current_level = 0;
+  menu_set_submenu(m);
+  selection = -1;
+  ui_mode_menu();
+}
+
+static void ui_home_touch(int touch_x, int touch_y) {
+  touch_wait_release();
+  if (touch_y < HOME_KEYS_Y) return;
+  switch (touch_x / (LCD_WIDTH / 4)) {
+  case 0:
+    home_base = false;                   // graph view; its menu starts from the top menu again
+    menu_current_level = 0;
+    menu_stack[0] = menu_top;
+    ui_mode_normal();
+    break;
+  case 1: home_menu(menu_bands); break;
+  case 2: home_menu(menu_cal);   break;
+  default: home_menu(menu_top);  break;
+  }
+}
+
+static void ui_home_lever(uint16_t status) {
+  if (status & EVT_BUTTON_SINGLE_CLICK) { home_menu(menu_top); return; }
+  int b = home_band_find();
+  if (status & EVT_UP)   b++;
+  if (status & EVT_DOWN) b--;
+  home_band_set(b < 0 ? 0 : b >= BANDS_COUNT ? BANDS_COUNT - 1 : b);
+  home_dirty = true;
+}
+
 static const struct {
   void (*button)(uint16_t status);
   void (*touch)(int touch_x, int touch_y);
@@ -3708,6 +3885,7 @@ static const struct {
   [UI_NORMAL ] = {ui_normal_lever , ui_normal_touch},
   [UI_MENU   ] = {ui_menu_lever   , ui_menu_touch},
   [UI_KEYPAD ] = {ui_keypad_lever , ui_keypad_touch},
+  [UI_HOME   ] = {ui_home_lever   , ui_home_touch},
 #ifdef __SD_FILE_BROWSER__
   [UI_BROWSER] = {ui_browser_lever, ui_browser_touch},
 #endif
