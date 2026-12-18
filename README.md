@@ -72,6 +72,11 @@ dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D build_F072/H.bin
 
 Back up the original firmware before the first flash.
 
+## Releases
+
+Each release has a tag `vX.Y.Z` and a GitHub release with `NanoVNA-S-vX.Y.Z-H.bin`. Commit the same file to `firmware/`
+on `main`: the web flasher lists the GitHub releases and downloads the binary from there.
+
 ## License
 
 NanoVNA-S is a derivative of NanoVNA-D (GPL-2.0-or-later) and is released under
