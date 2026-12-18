@@ -667,7 +667,6 @@ static void ui_show_version(void) {
   uint32_t id2 = *(uint32_t *)0x1FFFF7B4; // MCU id2 address
   lcd_printf(x, y+= str_height, "SN: %08x-%08x-%08x", id0, id1, id2);
   lcd_printf(x, y+= str_height, "TCXO = %q" S_Hz, config._xtal_freq);
-  lcd_printf(LCD_WIDTH - FONT_STR_WIDTH(20), LCD_HEIGHT - FONT_STR_HEIGHT - 2, SET_FGCOLOR(\x16) "In memory of Maya" SET_FGCOLOR(\x01));
   y+=str_height*2;
 #ifdef QR_CODE_DRAW
   lcd_blitBitmapScale(LCD_WIDTH - 32*3, 5, 31, 31, 3, qr_code_map);
@@ -2576,9 +2575,36 @@ const menuitem_t menu_device[] = {
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
+static bool home_dirty;
+
+// Color themes: palette indices LCD_*_COLOR, rows = themes (24-bit RGB). First theme is the default palette in nanovna.h
+static const uint8_t theme_idx[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 17, 18, 22, 25};
+static const uint32_t themes[][18] = {
+  {0x2E3440, 0xECEFF4, 0x4C566A, 0x3B4252, 0xECEFF4, 0x5E81AC, 0xEBCB8B, 0x88C0D0, 0xA3BE8C, 0xB48EAD, 0xBF616A, 0x81A1C1, 0x4C566A, 0x2B303B, 0x81A1C1, 0xD8DEE9, 0x8C9AB4, 0xEBCB8B}, // NORD
+  {0x000000, 0xFFFFFF, 0x505058, 0x24262E, 0xF0F0F0, 0x0078AA, 0xFFFF00, 0x00FFFF, 0x00FF00, 0xFF00FF, 0xFF0000, 0x0000FF, 0x424652, 0x101116, 0x0000FF, 0xC4C4C4, 0x9696A0, 0xFFC800}, // CLASSIC
+  {0x0E1116, 0xE6EDF3, 0x30363D, 0x161B22, 0xE6EDF3, 0x1F6FEB, 0xF2CC60, 0x56D4DD, 0x7EE787, 0xFF7B72, 0xD2A8FF, 0x79C0FF, 0x2D333B, 0x0D1117, 0x388BFD, 0x8B949E, 0x8B949E, 0xF2CC60}, // DARK SLATE
+  {0x080500, 0xFFB000, 0x4A3200, 0x1A1100, 0xFFB000, 0x8A5A00, 0xFFD060, 0xFF8C00, 0xC8A000, 0xFF6A00, 0xFFF0B0, 0xB07000, 0x3A2600, 0x0C0800, 0xFF8C00, 0xB07800, 0xA07020, 0xFFE080}, // AMBER CRT
+  {0x000800, 0x33FF66, 0x0F4D20, 0x021A0A, 0x33FF66, 0x12803A, 0xB6FF00, 0x00FFC8, 0x33FF66, 0xFFFF66, 0x88FFAA, 0x00B050, 0x0B3A18, 0x010A03, 0x00FFC8, 0x28B050, 0x3FA060, 0xB6FF00}, // GREEN PHOSPHOR
+};
+static UI_FUNCTION_CALLBACK(menu_theme_cb) {
+  for (uint32_t i = 0; i < sizeof(theme_idx); i++)
+    config._lcd_palette[theme_idx[i]] = RGBHEX(themes[data][i]);
+  home_dirty = true;
+  request_to_redraw(REDRAW_ALL);
+}
+static const menuitem_t menu_themes[] = {
+  { MT_CALLBACK, 0, "NORD", menu_theme_cb },
+  { MT_CALLBACK, 1, "CLASSIC", menu_theme_cb },
+  { MT_CALLBACK, 2, "DARK SLATE", menu_theme_cb },
+  { MT_CALLBACK, 3, "AMBER CRT", menu_theme_cb },
+  { MT_CALLBACK, 4, "GREEN\nPHOSPHOR", menu_theme_cb },
+  { MT_NEXT, 0, NULL, menu_back }
+};
+
 const menuitem_t menu_config[] = {
   { MT_CALLBACK, MENU_CONFIG_TOUCH_CAL , "TOUCH CAL",     menu_config_cb },
   { MT_CALLBACK, MENU_CONFIG_TOUCH_TEST, "TOUCH TEST",    menu_config_cb },
+  { MT_SUBMENU,                       0, "THEMES",        menu_themes },
   { MT_SUBMENU,                       0, "EXPERT\nSETTINGS", menu_device },
   { MT_CALLBACK, MENU_CONFIG_SAVE      , "SAVE CONFIG",   menu_config_cb },
 #ifdef __USE_SERIAL_CONSOLE__
@@ -2618,7 +2644,6 @@ const menuitem_t *menu_stack[MENU_STACK_DEPTH_MAX] = {
 };
 
 static bool home_base = true;            // home is the screen that menus fall back to
-static bool home_dirty;
 static const menuitem_t *menu_next_item(const menuitem_t *m) {
   if (m == NULL) return NULL;
   m++; // Next item
@@ -3788,6 +3813,7 @@ static int home_band_find(void) {
   return -1;
 }
 
+static bool home_line;                   // SWR graph style: bars or line
 #define HOME_KEYS_Y   (LCD_HEIGHT - 38)
 #define HOME_GX       24                 // SWR graph: left margin holds the scale labels
 #define HOME_GY       110
@@ -3819,7 +3845,7 @@ static void home_keys(void) {
 void ui_home_update(bool sweep_done) {
   if (ui_mode != UI_HOME || (!sweep_done && !home_dirty)) return;
   char buf[32];
-  const pixel_t dim = RGB565(150,150,160), white = RGB565(255,255,255);
+  const pixel_t dim = GET_PALETTE_COLOR(LCD_GRID_VALUE_COLOR), white = GET_PALETTE_COLOR(LCD_FG_COLOR);
   if (home_dirty) {
     home_clear(0, 0, LCD_WIDTH, LCD_HEIGHT);
     home_keys();
@@ -3858,6 +3884,20 @@ void ui_home_update(bool sweep_done) {
   home_text(8, 86, 2, dim, buf);
   // SWR bars across the sweep, lowest bar = best match
   const int gw = LCD_WIDTH - HOME_GX;
+  if (home_line) {                       // classic-style connected line, colored by SWR
+    home_clear(HOME_GX, HOME_GY, gw, HOME_GH);
+    int px = 0, py = 0;
+    for (int i = 0; i < n; i++) {
+      float s = home_swr(i);
+      if (!(s < 4.0f)) s = 4.0f;
+      if (s < 1.0f) s = 1.0f;
+      int x = HOME_GX + (2 * i + 1) * gw / (2 * n), y = HOME_GY + HOME_GH - HOME_BAR_H(s);
+      foreground_color = swr_color(s);
+      lcd_line(i ? px : x, i ? py : y, x, y);
+      lcd_line(i ? px : x, i ? py + 1 : y + 1, x, y + 1);   // 2px thick
+      px = x; py = y;
+    }
+  } else
   for (int i = 0; i < n; i++) {
     int x0 = HOME_GX + i * gw / n, w = HOME_GX + (i + 1) * gw / n - x0;
     if (!w) continue;
@@ -3892,6 +3932,7 @@ static void home_menu(const menuitem_t *m) {
 
 static void ui_home_touch(int touch_x, int touch_y) {
   touch_wait_release();
+  if (touch_y >= HOME_GY && touch_y < HOME_KEYS_Y) { home_line = !home_line; return; }   // tap graph: bars <-> line
   if (touch_y < HOME_KEYS_Y) return;
   switch (touch_x / (LCD_WIDTH / 4)) {
   case 0:
