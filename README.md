@@ -29,7 +29,7 @@ Bottom keys:
 | **CAL** | calibration menu |
 | **MENU** | full menu |
 
-<p align="center"><img src="docs/graph.png" width="320"> <img src="docs/config-menu.png" width="320"></p>
+<p align="center"><img src="docs/graph.png" width="320"> <img src="docs/themes-menu.png" width="320"></p>
 
 ## Menu
 
@@ -43,6 +43,7 @@ visible traces, and the trace color is a bar on the tile.
 screen) instantly, no restart. `CONFIG → SAVE CONFIG` stores the choice.
 
 <p align="center"><img src="docs/themes.png" width="660"></p>
+<p align="center"><img src="docs/themes-plot.png" width="660"></p>
 
 | Theme | Character |
 |---|---|
